@@ -1,5 +1,6 @@
 import asyncio
 from typing import Annotated
+import aiohttp
 
 from livekit import agents, rtc
 from livekit.agents import JobContext, WorkerOptions, cli, tokenize, tts
@@ -32,6 +33,72 @@ class AssistantFunction(agents.llm.FunctionContext):
     ):
         print(f"Message triggering vision capabilities: {user_msg}")
         return None
+
+    @agents.llm.ai_callable(
+        description=(
+            "Called when the user asks about the weather in a specific location. "
+            "Returns current weather conditions including temperature, conditions, and forecast."
+        )
+    )
+    async def get_weather(
+        self,
+        location: Annotated[
+            str,
+            agents.llm.TypeInfo(
+                description="The city or location to get weather for (e.g., 'London', 'New York', 'Tokyo')"
+            ),
+        ],
+    ):
+        """Fetch weather information for a given location using wttr.in API."""
+        print(f"Getting weather for location: {location}")
+
+        try:
+            # Use wttr.in API with format parameter for clean JSON output
+            url = f"https://wttr.in/{location}?format=j1"
+
+            async with aiohttp.ClientSession() as session:
+                async with session.get(url) as response:
+                    if response.status == 200:
+                        data = await response.json()
+
+                        # Extract current conditions
+                        current = data['current_condition'][0]
+                        location_info = data['nearest_area'][0]
+
+                        # Build a natural response
+                        weather_info = {
+                            "location": f"{location_info['areaName'][0]['value']}, {location_info['country'][0]['value']}",
+                            "temperature_c": current['temp_C'],
+                            "temperature_f": current['temp_F'],
+                            "condition": current['weatherDesc'][0]['value'],
+                            "feels_like_c": current['FeelsLikeC'],
+                            "feels_like_f": current['FeelsLikeF'],
+                            "humidity": current['humidity'],
+                            "wind_speed_kmph": current['windspeedKmph'],
+                            "wind_speed_mph": current['windspeedMiles'],
+                        }
+
+                        # Format a conversational response
+                        response_text = (
+                            f"The weather in {weather_info['location']} is currently "
+                            f"{weather_info['condition']} with a temperature of "
+                            f"{weather_info['temperature_c']}°C ({weather_info['temperature_f']}°F). "
+                            f"It feels like {weather_info['feels_like_c']}°C ({weather_info['feels_like_f']}°F). "
+                            f"Humidity is at {weather_info['humidity']}% with wind speeds of "
+                            f"{weather_info['wind_speed_kmph']} km/h."
+                        )
+
+                        print(f"Weather data: {response_text}")
+                        return response_text
+                    else:
+                        error_msg = f"Sorry, I couldn't fetch the weather data for {location}. Please try again."
+                        print(f"Weather API error: {response.status}")
+                        return error_msg
+
+        except Exception as e:
+            error_msg = f"Sorry, I encountered an error while getting the weather: {str(e)}"
+            print(f"Weather fetch error: {e}")
+            return error_msg
 
 
 async def get_video_track(room: rtc.Room):
